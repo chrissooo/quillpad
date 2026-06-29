@@ -101,7 +101,10 @@ data class Note(
 
         return content
             .lines()
-            .map { NoteTask(nextId++, it.trim(), false) }
+            .map {
+                val id = nextId++
+                NoteTask(id, it.trim(), false, id.toInt())
+            }
     }
 
     fun mdToTaskList(content: String): List<NoteTask> {
@@ -111,7 +114,12 @@ data class Note(
             val result = regex.find(line)
             val task = result?.let {
                 val checked = it.groupValues[1].lowercase() == "x"
-                NoteTask(id = index.toLong(), content = it.groupValues[2].trim(), isDone = checked)
+                NoteTask(
+                    id = index.toLong(),
+                    content = it.groupValues[2].trim(),
+                    isDone = checked,
+                    order = tasks.size
+                )
             } ?: tasks.removeLastOrNull()?.let { t -> t.copy(content = t.content + line.trim()) }
             task?.let { tasks.add(it) }
         }

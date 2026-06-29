@@ -273,7 +273,11 @@ class EditorFragment : BaseFragment(R.layout.fragment_editor) {
             (viewHolder as TaskViewHolder?)?.let {
                 if (it.isBeingMoved) it.isBeingMoved = false
             }
-            model.updateTaskList(tasksAdapter.tasks)
+            val updatedTasks = tasksAdapter.tasks.mapIndexed { index, task ->
+                task.copy(order = index)
+            }
+            tasksAdapter.submitList(updatedTasks, useDiff = false)
+            model.updateTaskList(updatedTasks)
         }
     })
 
@@ -819,7 +823,7 @@ class EditorFragment : BaseFragment(R.layout.fragment_editor) {
                 }
 
                 when {
-                    isList -> tasksAdapter.submitList(data.note.taskList)
+                    isList -> tasksAdapter.submitList(data.note.taskList.sortedWith(compareBy({ it.isDone }, { it.order })))
                     else -> {
                         viewLifecycleOwner.lifecycleScope.launchWhenResumed {
                             editTextContent.withOnlyTextWatcher<MarkwonEditorTextWatcher> {
@@ -845,7 +849,7 @@ class EditorFragment : BaseFragment(R.layout.fragment_editor) {
 
                 tasksAdapter.tasks.clear()
                 tasksAdapter.notifyDataSetChanged()
-                tasksAdapter.submitList(data.note.taskList)
+                tasksAdapter.submitList(data.note.taskList.sortedWith(compareBy({ it.isDone }, { it.order })))
                 editTextContent.withOnlyTextWatcher<MarkwonEditorTextWatcher> {
                     setText(data.note.content)
                 }
@@ -1100,19 +1104,46 @@ class EditorFragment : BaseFragment(R.layout.fragment_editor) {
     }
 
     private fun addTask(position: Int = 0) {
-        tasksAdapter.tasks.add(position, NoteTask(nextTaskId, "", false))
-        tasksAdapter.notifyItemInserted(position)
+        val tasks = tasksAdapter.tasks
+        val numUnchecked = tasks.count { !it.isDone }
+        val naturalOrder = tasks.sortedBy { it.order }.toMutableList()
 
-        if (position < tasksAdapter.tasks.size - 1) {
-            tasksAdapter.notifyItemRangeChanged(position, tasksAdapter.tasks.size - position)
+        val insertIndex = when {
+            position < numUnchecked -> {
+                val target = tasks[position]
+                naturalOrder.indexOfFirst { it.id == target.id }
+            }
+            position == numUnchecked -> {
+                if (numUnchecked == 0) 0
+                else {
+                    val lastU = tasks[numUnchecked - 1]
+                    naturalOrder.indexOfFirst { it.id == lastU.id } + 1
+                }
+            }
+            position < tasks.size -> {
+                val target = tasks[position]
+                naturalOrder.indexOfFirst { it.id == target.id }
+            }
+            else -> naturalOrder.size
         }
 
+        val newTask = NoteTask(nextTaskId, "", false, 0)
+        naturalOrder.add(insertIndex, newTask)
+
+        val updatedNaturalOrder = naturalOrder.mapIndexed { index, task ->
+            task.copy(order = index)
+        }
+
+        val newDisplayList = updatedNaturalOrder.sortedWith(compareBy({ it.isDone }, { it.order }))
+        tasksAdapter.submitList(newDisplayList)
+
+        val newPosInDisplay = newDisplayList.indexOfFirst { it.id == nextTaskId }
         binding.recyclerTasks.doOnNextLayout {
-            (binding.recyclerTasks.findViewHolderForAdapterPosition(position) as TaskViewHolder).requestFocus()
+            (binding.recyclerTasks.findViewHolderForAdapterPosition(newPosInDisplay) as? TaskViewHolder)?.requestFocus()
         }
 
         nextTaskId += 1
-        model.updateTaskList(tasksAdapter.tasks)
+        model.updateTaskList(updatedNaturalOrder)
     }
 
     private fun updateTask(position: Int, content: String? = null, isDone: Boolean? = null) {
@@ -1126,26 +1157,8 @@ class EditorFragment : BaseFragment(R.layout.fragment_editor) {
 
         if (oldTask.isDone != newTask.isDone && model.moveCheckedItems) {
             binding.scrollView.findFocus()?.clearFocus()
-            if (newTask.isDone) {
-                // Move to very end
-                tasks.removeAt(position)
-                tasks.add(newTask)
-
-                tasksAdapter.notifyItemMoved(position, tasks.indexOf(newTask))
-                tasksAdapter.notifyItemRangeChanged(position, tasks.size - position)
-            } else {
-                // Move to after last open task or to very beginning if all tasks are done
-                val newPosition = tasks.indexOfLast { it.id != newTask.id && !it.isDone } + 1
-
-                // Only move upwards; don't move further down
-                if (newPosition < position) {
-                    tasks.removeAt(position)
-                    tasks.add(newPosition, newTask)
-
-                    tasksAdapter.notifyItemMoved(position, newPosition)
-                    tasksAdapter.notifyItemRangeChanged(newPosition, position - newPosition + 1)
-                }
-            }
+            val sortedTasks = tasks.sortedWith(compareBy({ it.isDone }, { it.order }))
+            tasksAdapter.submitList(sortedTasks)
         }
 
         model.updateTaskList(tasksAdapter.tasks)
@@ -1248,7 +1261,7 @@ class EditorFragment : BaseFragment(R.layout.fragment_editor) {
         binding.scrollView.findFocus()?.clearFocus()
         val updatedTasks = tasksAdapter.tasks.map { task ->
             task.copy(isDone = false)
-        }
+        }.sortedBy { it.order }
         tasksAdapter.submitList(updatedTasks)
 
         model.updateTaskList(updatedTasks)
